@@ -2,7 +2,9 @@
 include:
   - path: docker-compose.psql.yml
     env_file: .env
-  - path: docker-compose.base.yml
+  #- path: docker-compose.base.yml
+  #  env_file: .env
+  - path: docker-compose.base.hardened.yml
     env_file: .env
   # - path: docker-compose.openSearch.yml
   #   env_file: 

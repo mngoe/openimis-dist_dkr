@@ -1,0 +1,129 @@
+x-hardening: &hardening
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  restart: unless-stopped
+
+x-api: &api
+  <<: *hardening
+  image: openimis-be-amg:${BE_TAG}
+  user: "10001:10001"
+  read_only: true
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=256m
+  environment:
+    - DB_HOST=${DB_HOST}
+    - DB_PORT=${DB_PORT}
+    - DB_NAME=${DB_NAME}
+    - DB_USER=${DB_USER}
+    - DB_PASSWORD=${DB_PASSWORD}
+    - DB_ENGINE=${DB_ENGINE}
+    - SECRET_KEY=${SECRET_KEY}
+    - SITE_ROOT=api
+    - SITE_URL=${DOMAIN}
+    - CELERY_BROKER_URL=amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq-dev:5672//
+    - MODE=${MODE:-PROD}
+    - DJANGO_MIGRATE=False        # migrations lancees a la main (voir runbook)
+    - SCHEDULER_AUTOSTART=True    # sinon l'entrypoint migre a chaque demarrage (-z SCHEDULER_AUTOSTART)
+    - DJANGO_LOG_LEVEL=${DJANGO_LOG_LEVEL:-INFO}
+    - DJANGO_LOG_HANDLER=console
+  volumes:
+    # SEULS les volumes de DONNEES sont inscriptibles. Aucun code monte.
+    - photos:/openimis-be/openIMIS/images/insurees
+    - media:/openimis-be/openIMIS/media
+    - bank-imports:/openimis-be/openIMIS/bankImports
+    - family-imports:/openimis-be/openIMIS/FamilyImports
+    - cs-imports:/openimis-be/openIMIS/csImports
+  networks: [openimis-net-dev]
+
+services:
+  frontend-dev:
+    <<: *hardening
+    container_name: ${PROJECT_NAME:-openimis}-frontend
+    build:
+      context: ../openimis-fe_js/
+      args:
+        OPENIMIS_CONF_JSON: ${OPENIMIS_FE_CONF_JSON}
+    image: openimis/frontend:${PROJECT_NAME:-local}
+    environment:
+      - REACT_APP_API_URL=api
+      - NEW_OPENIMIS_HOST=${DOMAIN}
+      - OPENIMIS_CONF_JSON=${OPENIMIS_FE_CONF_JSON}
+      - OPENSEARCH_BASIC_TOKEN=${OPENSEARCH_BASIC_TOKEN}
+    ports:
+      - "127.0.0.1:${HTTP_PORT:-804}:80"      # plus de 443/4434 : TLS = nginx hote
+    depends_on: [backend-dev]
+    volumes:
+      - ./conf/nginx:/conf/:ro                # a valider sur dev (si l'entrypoint ecrit dans /conf, retirer :ro)
+    networks: [openimis-net-dev]
+    # cap_drop ALL peut empecher nginx de demarrer (bind/chown/setuid) :
+    # si c'est le cas sur dev, ajouter  cap_add: [CHOWN, SETUID, SETGID, NET_BIND_SERVICE]
+
+  backend-dev:
+    <<: *api
+    container_name: ${PROJECT_NAME:-openimis}-api
+    command: start
+
+  worker-dev:
+    <<: *api
+    container_name: ${PROJECT_NAME:-openimis}-worker
+    command: worker
+
+  rabbitmq-dev:
+    container_name: ${PROJECT_NAME:-openimis}-rabbitmq
+    image: rabbitmq:3.13-alpine               # sans console de gestion ; a epingler au digest apres pull
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    environment:
+      - RABBITMQ_DEFAULT_USER=${RABBITMQ_USER}
+      - RABBITMQ_DEFAULT_PASS=${RABBITMQ_PASSWORD}
+    # aucun "ports:" : joignable uniquement depuis openimis-net-dev
+    networks: [openimis-net-dev]
+
+  metabase_db:
+    <<: *hardening
+    image: postgres:15-alpine
+    container_name: amg_metabase_db
+    environment:
+      - POSTGRES_DB=metabase
+      - POSTGRES_USER=metabase_user    # role deja present dans le volume existant
+      - POSTGRES_PASSWORD=${METABASE_DB_PASSWORD}
+    volumes:
+      - metabase_pgdata:/var/lib/postgresql/data
+    networks: [analytics-net]
+    # cap_drop ALL casse l'entrypoint postgres (chown/gosu) : on le retire ici
+    cap_drop: []
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+
+  metabase:
+    <<: *hardening
+    image: metabase/metabase:${METABASE_TAG}
+    container_name: amg_metabase
+    environment:
+      - MB_DB_TYPE=postgres
+      - MB_DB_DBNAME=metabase
+      - MB_DB_PORT=5432
+      - MB_DB_USER=metabase_user
+      - JAVA_TIMEZONE=Indian/Comoro
+      - MB_DB_PASS=${METABASE_DB_PASSWORD}
+      - MB_DB_HOST=metabase_db
+      - MB_ENCRYPTION_SECRET_KEY=${MB_ENCRYPTION_SECRET_KEY}
+    ports:
+      - "127.0.0.1:3000:3000"                 # acces via tunnel SSH / VPN Y-Note uniquement
+    depends_on: [metabase_db]
+    networks: [analytics-net]
+
+networks:
+  openimis-net-dev:
+  analytics-net:
+
+volumes:
+  photos:
+    external: true
+    name: openimis-dist_dkr_photos     # nom par defaut = <dossier>_photos ; CONFIRMER avec docker volume ls
+  media:
+  bank-imports:
+  family-imports:
+  cs-imports:
+  metabase_pgdata:
+    external: true
+    name: openimis-dist_dkr_metabase_pgdata   # CONFIRMER avec docker volume ls
