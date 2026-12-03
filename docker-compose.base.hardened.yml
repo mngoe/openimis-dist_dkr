@@ -26,13 +26,15 @@ x-api: &api
     - SCHEDULER_AUTOSTART=True    # sinon l'entrypoint migre a chaque demarrage (-z SCHEDULER_AUTOSTART)
     - DJANGO_LOG_LEVEL=${DJANGO_LOG_LEVEL:-INFO}
     - DJANGO_LOG_HANDLER=console
+    - DB_QUERIES_LOG_FILE=/tmp/db-queries.log
+    - DEBUG_LOG_FILE=/tmp/debug.log
   volumes:
     # SEULS les volumes de DONNEES sont inscriptibles. Aucun code monte.
-    - photos:/openimis-be/openIMIS/images/insurees
-    - media:/openimis-be/openIMIS/media
-    - bank-imports:/openimis-be/openIMIS/bankImports
-    - family-imports:/openimis-be/openIMIS/FamilyImports
-    - cs-imports:/openimis-be/openIMIS/csImports
+    - photos-dev:/openimis-be/openIMIS/images/insurees
+    - media-dev:/openimis-be/openIMIS/media
+    - bank-imports-dev:/openimis-be/openIMIS/bankImports
+    - family-imports-dev:/openimis-be/openIMIS/FamilyImports
+    - cs-imports-dev:/openimis-be/openIMIS/csImports
   networks: [openimis-net-dev]
 
 services:
@@ -52,6 +54,7 @@ services:
     ports:
       - "127.0.0.1:${HTTP_PORT:-804}:80"      # plus de 443/4434 : TLS = nginx hote
     depends_on: [backend-dev]
+    cap_add: [CHOWN, SETUID, SETGID, NET_BIND_SERVICE]
     volumes:
       - ./conf/nginx:/conf/:ro                # a valider sur dev (si l'entrypoint ecrit dans /conf, retirer :ro)
     networks: [openimis-net-dev]
@@ -79,51 +82,15 @@ services:
     # aucun "ports:" : joignable uniquement depuis openimis-net-dev
     networks: [openimis-net-dev]
 
-  metabase_db:
-    <<: *hardening
-    image: postgres:15-alpine
-    container_name: amg_metabase_db
-    environment:
-      - POSTGRES_DB=metabase
-      - POSTGRES_USER=metabase_user    # role deja present dans le volume existant
-      - POSTGRES_PASSWORD=${METABASE_DB_PASSWORD}
-    volumes:
-      - metabase_pgdata:/var/lib/postgresql/data
-    networks: [analytics-net]
-    # cap_drop ALL casse l'entrypoint postgres (chown/gosu) : on le retire ici
-    cap_drop: []
-    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
-
-  metabase:
-    <<: *hardening
-    image: metabase/metabase:${METABASE_TAG}
-    container_name: amg_metabase
-    environment:
-      - MB_DB_TYPE=postgres
-      - MB_DB_DBNAME=metabase
-      - MB_DB_PORT=5432
-      - MB_DB_USER=metabase_user
-      - JAVA_TIMEZONE=Indian/Comoro
-      - MB_DB_PASS=${METABASE_DB_PASSWORD}
-      - MB_DB_HOST=metabase_db
-      - MB_ENCRYPTION_SECRET_KEY=${MB_ENCRYPTION_SECRET_KEY}
-    ports:
-      - "127.0.0.1:3000:3000"                 # acces via tunnel SSH / VPN Y-Note uniquement
-    depends_on: [metabase_db]
-    networks: [analytics-net]
-
 networks:
   openimis-net-dev:
   analytics-net:
 
 volumes:
-  photos:
+  photos-dev:
     external: true
-    name: openimis-dist_dkr_photos     # nom par defaut = <dossier>_photos ; CONFIRMER avec docker volume ls
-  media:
-  bank-imports:
-  family-imports:
-  cs-imports:
-  metabase_pgdata:
-    external: true
-    name: openimis-dist_dkr_metabase_pgdata   # CONFIRMER avec docker volume ls
+    name: openimis-dist_dkr_photos_dev     # nom par defaut = <dossier>_photos ; CONFIRMER avec docker volume ls
+  media-dev:
+  bank-imports-dev:
+  family-imports-dev:
+  cs-imports-dev:
